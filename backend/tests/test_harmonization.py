@@ -166,7 +166,7 @@ def test_harmonization_endpoint_processes_fixture_batch_with_lineage() -> None:
         workflow_result = workflow.json()
         assert workflow_result["stage"] == "completed"
         assert [event["node"] for event in workflow_result["events"]] == [
-            "orchestrator", "ingestion", "harmonization", "quality_assurance", "orchestrator"
+            "orchestrator", "ingestion", "harmonization", "quality_assurance", "conflict_resolution", "orchestrator"
         ]
         workflow_status = client.get(f"/api/v1/workflows/jobs/{job_id}", headers=headers)
         assert workflow_status.status_code == 200

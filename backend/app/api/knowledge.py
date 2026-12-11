@@ -16,7 +16,7 @@ from app.core.config import settings
 from app.models.entities import LandDataRule, User, WorkspaceMembership
 from app.rag.embeddings import EmbeddingConfigurationError
 from app.rag.indexing import KnowledgeDocumentError, decode_document, index_document
-from app.rag.retrieval import retrieve_rules
+from app.rag.retrieval import _staleness_warning, retrieve_rules
 from app.schemas.knowledge import (
     KnowledgeDocumentListItem,
     KnowledgeDocumentResponse,
@@ -48,6 +48,11 @@ def upload_knowledge_document(
     title: Annotated[str, Form(min_length=1, max_length=500)],
     rule_key: Annotated[str, Form(min_length=1, max_length=160)],
     version: Annotated[str, Form(min_length=1, max_length=80)] = "1",
+    jurisdiction: Annotated[str | None, Form(max_length=200)] = None,
+    issuing_authority: Annotated[str | None, Form(max_length=255)] = None,
+    publication_date: Annotated[str | None, Form(max_length=40)] = None,
+    effective_from: Annotated[str | None, Form(max_length=40)] = None,
+    effective_to: Annotated[str | None, Form(max_length=40)] = None,
     workspace_id: Annotated[UUID | None, Form()] = None,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -71,6 +76,11 @@ def upload_knowledge_document(
             version=version,
             content=content,
             original_bytes=content_bytes,
+            jurisdiction=jurisdiction,
+            issuing_authority=issuing_authority,
+            publication_date=publication_date,
+            effective_from=effective_from,
+            effective_to=effective_to,
         )
     except KnowledgeDocumentError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -104,6 +114,7 @@ def list_knowledge_documents(
         document_id = metadata.get("document_id")
         if not document_id:
             continue
+        is_stale, stale_warning = _staleness_warning(metadata)
         entry = documents.setdefault(
             document_id,
             {
@@ -114,6 +125,13 @@ def list_knowledge_documents(
                 "version": rule.version,
                 "chunks": int(metadata.get("chunk_count", 1)),
                 "embedding_provider": metadata.get("embedding_provider", "unknown"),
+                "jurisdiction": metadata.get("jurisdiction"),
+                "issuing_authority": metadata.get("issuing_authority"),
+                "publication_date": metadata.get("publication_date"),
+                "effective_from": metadata.get("effective_from"),
+                "effective_to": metadata.get("effective_to"),
+                "is_stale": is_stale,
+                "stale_warning": stale_warning,
                 "created_at": rule.created_at.isoformat() if rule.created_at else "",
             },
         )
@@ -129,7 +147,13 @@ def search_knowledge(
 ) -> KnowledgeSearchResponse:
     membership = _membership(db, user.id, workspace_id)
     try:
-        results = retrieve_rules(db, workspace_id=membership.workspace_id, query=request.query, limit=request.limit)
+        results = retrieve_rules(
+            db,
+            workspace_id=membership.workspace_id,
+            query=request.query,
+            limit=request.limit,
+            jurisdiction=request.jurisdiction,
+        )
     except EmbeddingConfigurationError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:

@@ -10,6 +10,7 @@ from typing import Any
 from uuid import UUID
 
 from langchain_core.embeddings import Embeddings
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.entities import AuditLog, LandDataRule
@@ -70,6 +71,13 @@ def decode_document(filename: str, content: bytes) -> str:
     return decoded
 
 
+def _extract_section_citation(chunk: str, chunk_index: int) -> str:
+    heading = re.search(r"^(#{1,4}\s+.+|Page\s+\d+|Section\s+[0-9A-Za-z.]+.*)$", chunk, re.MULTILINE | re.IGNORECASE)
+    if heading:
+        return heading.group(1).strip().lstrip("#").strip()[:140]
+    return f"Section/Chunk {chunk_index}"
+
+
 def index_document(
     db: Session,
     *,
@@ -81,6 +89,11 @@ def index_document(
     version: str,
     content: str,
     original_bytes: bytes,
+    jurisdiction: str | None = None,
+    issuing_authority: str | None = None,
+    publication_date: str | None = None,
+    effective_from: str | None = None,
+    effective_to: str | None = None,
 ) -> dict[str, Any]:
     chunks = chunk_document(content)
     document_id = uuid.uuid4()
@@ -103,9 +116,25 @@ def index_document(
         temporary.unlink(missing_ok=True)
         raise KnowledgeDocumentError("Could not store the original knowledge document") from exc
     source_hash = hashlib.sha256(original_bytes).hexdigest()
+
+    # Mark any older versions of this rule_key in the workspace as superseded (preserving history)
+    prior_rules = db.scalars(
+        select(LandDataRule).where(
+            LandDataRule.workspace_id == workspace_id,
+            LandDataRule.version != version,
+        )
+    ).all()
+    for prior in prior_rules:
+        meta = dict(prior.metadata_json or {})
+        if meta.get("document_rule_key") == rule_key and not meta.get("superseded"):
+            meta["superseded"] = True
+            meta["superseded_by_version"] = version
+            prior.metadata_json = meta
+
     rows = []
     for index, (chunk, vector) in enumerate(zip(chunks, vectors, strict=True), start=1):
         chunk_key = f"{rule_key}:chunk-{index:03d}"
+        section_citation = _extract_section_citation(chunk, index)
         rows.append(
             LandDataRule(
                 workspace_id=workspace_id,
@@ -119,6 +148,13 @@ def index_document(
                     "document_rule_key": rule_key,
                     "chunk_index": index,
                     "chunk_count": len(chunks),
+                    "section_citation": section_citation,
+                    "jurisdiction": jurisdiction,
+                    "issuing_authority": issuing_authority,
+                    "publication_date": publication_date,
+                    "effective_from": effective_from,
+                    "effective_to": effective_to,
+                    "superseded": False,
                     "embedding_provider": provider_name,
                     "object_key": object_key,
                     "sha256": source_hash,

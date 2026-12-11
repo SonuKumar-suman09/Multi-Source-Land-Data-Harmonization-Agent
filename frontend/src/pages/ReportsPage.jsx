@@ -44,7 +44,8 @@ export default function ReportsPage() {
     setDownloading(format);
     setError("");
     try {
-      await downloadReport(`/api/v1/reports/jobs/${jobId}/${format}`, `land-report-${jobId}.${format}`);
+      const ext = format === "excel" ? "xlsx" : format;
+      await downloadReport(`/api/v1/reports/jobs/${jobId}/${format}`, `land-report-${jobId}.${ext}`);
     } catch (downloadError) {
       setError(downloadError.message);
     } finally {
@@ -55,7 +56,7 @@ export default function ReportsPage() {
   const selectedJob = jobs.find((job) => job.id === jobId);
   return (
     <>
-      <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-dot" /> PROCESSING RECORDS</div><h1>Reports & audit</h1><p>Download the result and review how this dataset moved through the workflow.</p></div><div className="report-downloads"><button className="button button-outline" onClick={() => download("csv")} disabled={!report || Boolean(downloading)}><FileSpreadsheet size={15} />{downloading === "csv" ? "Preparing…" : "Download CSV"}</button><button className="button button-primary" onClick={() => download("pdf")} disabled={!report || Boolean(downloading)}><ArrowDownToLine size={15} />{downloading === "pdf" ? "Preparing…" : "Download PDF"}</button></div></div>
+      <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-dot" /> PROCESSING RECORDS</div><h1>Reports & audit</h1><p>Download the result and review how this dataset moved through the workflow.</p></div><div className="report-downloads"><button className="button button-outline" onClick={() => download("csv")} disabled={!report || Boolean(downloading)}><FileSpreadsheet size={15} />{downloading === "csv" ? "Preparing…" : "Download CSV"}</button><button className="button button-outline" onClick={() => download("excel")} disabled={!report || Boolean(downloading)}><FileSpreadsheet size={15} />{downloading === "excel" ? "Preparing…" : "Download Excel"}</button><button className="button button-primary" onClick={() => download("pdf")} disabled={!report || Boolean(downloading)}><ArrowDownToLine size={15} />{downloading === "pdf" ? "Preparing…" : "Download PDF"}</button></div></div>
       {error && <div className="inline-notice notice-error" role="alert"><TriangleAlert size={15} />{error}<button className="notice-action" onClick={() => setError("")}>Dismiss</button></div>}
       {loadingJobs ? <div className="panel report-empty"><LoaderCircle className="spin" size={19} />Loading your dataset history…</div> : jobs.length === 0 ? <div className="panel report-empty"><FileText size={23} /><b>No processing reports yet</b><span>Upload and harmonize a dataset to create its first report.</span></div> : <>
         <section className="panel report-picker"><div><span className="panel-kicker">SELECT DATASET</span><b>{jobs.length} recent job{jobs.length === 1 ? "" : "s"}</b></div><label><span className="sr-only">Choose a dataset report</span><select value={jobId} onChange={(event) => setJobId(event.target.value)}>{jobs.map((job) => <option key={job.id} value={job.id}>{job.source_name} · {new Date(job.created_at).toLocaleDateString()}</option>)}</select></label></section>

@@ -196,6 +196,15 @@ class HarmonizedLandRecord(Base):
     plot_id: Mapped[str | None] = mapped_column(String(255))
     owner_name: Mapped[str | None] = mapped_column(String(512))
     area_acres: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    original_area_value: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    original_area_unit: Mapped[str | None] = mapped_column(String(60))
+    conversion_rule_id: Mapped[str | None] = mapped_column(String(100))
+    conversion_metadata: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    state_code: Mapped[str | None] = mapped_column(String(40))
+    district_code: Mapped[str | None] = mapped_column(String(80))
+    tehsil: Mapped[str | None] = mapped_column(String(120))
+    village: Mapped[str | None] = mapped_column(String(120))
+    land_use: Mapped[str | None] = mapped_column(String(100))
     recorded_at: Mapped[date | None] = mapped_column(Date)
     geometry: Mapped[Any | None] = mapped_column(Geometry(geometry_type="GEOMETRY", srid=4326, spatial_index=False))
     source_crs: Mapped[str | None] = mapped_column(String(80))
@@ -336,4 +345,84 @@ class AuditLog(Base):
     object_type: Mapped[str] = mapped_column(String(120), nullable=False)
     object_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     details: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class ParcelMatchCandidate(Base):
+    """Multi-signal parcel match, conflict, or duplicate candidate requiring review."""
+
+    __tablename__ = "parcel_match_candidates"
+    __table_args__ = (
+        UniqueConstraint("job_id", "record_a_id", "record_b_id", name="uq_parcel_match_candidate_pair"),
+        CheckConstraint("record_a_id < record_b_id", name="ck_parcel_match_pair_order"),
+        CheckConstraint("confidence_score >= 0 AND confidence_score <= 1", name="ck_parcel_match_confidence_range"),
+        Index("ix_parcel_match_candidates_job", "job_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    job_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("processing_jobs.id", ondelete="CASCADE"), nullable=False)
+    record_a_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("harmonized_land_records.id", ondelete="CASCADE"), nullable=False)
+    record_b_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("harmonized_land_records.id", ondelete="CASCADE"), nullable=False)
+    confidence_score: Mapped[Decimal] = mapped_column(Numeric(5, 4), nullable=False)
+    match_classification: Mapped[str] = mapped_column(String(40), nullable=False)
+    signals: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    field_differences: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    review_status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_notes: Mapped[str | None] = mapped_column(Text)
+    evidence_attachments: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    conflict_reasons: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    recommended_action: Mapped[str | None] = mapped_column(Text)
+    ai_explanation: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class QualitySnapshot(Base):
+    """Documented data-quality metrics captured before and after harmonization."""
+
+    __tablename__ = "quality_snapshots"
+    __table_args__ = (
+        UniqueConstraint("job_id", "phase", name="uq_quality_snapshot_job_phase"),
+        Index("ix_quality_snapshots_job", "job_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    job_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("processing_jobs.id", ondelete="CASCADE"), nullable=False)
+    phase: Mapped[str] = mapped_column(String(40), nullable=False)
+    schema_completeness: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
+    attribute_consistency: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
+    duplicate_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
+    geometry_validity: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
+    area_consistency: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
+    crs_validity: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
+    overall_score: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
+    formula_details: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class AreaConversionRule(Base):
+    """Configurable jurisdiction-aware land-area unit conversion reference rules."""
+
+    __tablename__ = "area_conversion_rules"
+    __table_args__ = (
+        UniqueConstraint("unit_id", "state_code", "district_code", "rule_version", name="uq_area_rule_scope_version"),
+        Index("ix_area_conversion_rules_lookup", "unit_id", "state_code", "district_code"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    unit_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    unit_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    state_code: Mapped[str | None] = mapped_column(String(40))
+    district_code: Mapped[str | None] = mapped_column(String(80))
+    region: Mapped[str | None] = mapped_column(String(160))
+    conversion_to_acre: Mapped[Decimal] = mapped_column(Numeric(18, 10), nullable=False)
+    effective_from: Mapped[date | None] = mapped_column(Date)
+    effective_to: Mapped[date | None] = mapped_column(Date)
+    source_authority: Mapped[str] = mapped_column(String(255), nullable=False)
+    source_document: Mapped[str] = mapped_column(String(500), nullable=False)
+    verification_status: Mapped[str] = mapped_column(String(40), default="verified", nullable=False)
+    rule_version: Mapped[str] = mapped_column(String(40), default="1.0", nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

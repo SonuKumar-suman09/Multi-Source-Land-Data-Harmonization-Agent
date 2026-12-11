@@ -25,6 +25,7 @@ from app.models.entities import (
     ValidationResult,
 )
 from app.rag.retrieval import retrieve_rules
+from app.services.quality_scoring import persist_quality_snapshots
 
 
 @dataclass(frozen=True)
@@ -281,6 +282,7 @@ def run_quality_assurance(db: Session, *, job_id: UUID, workspace_id: UUID, user
     job.status = JobStatus.COMPLETED_WITH_ERRORS if invalid or review or conflicts else JobStatus.COMPLETED
     job.finished_at = finished
     job.summary = {**(job.summary or {}), **summary}
+    persist_quality_snapshots(db, job_id=job_id)
     db.add(AuditLog(workspace_id=workspace_id, actor_id=user_id, action="dataset.quality_assured", object_type="processing_job", object_id=job_id, details=summary))
     db.commit()
     return {"job_id": str(job_id), **summary, "already_completed": False}

@@ -10,6 +10,7 @@ from html import escape
 from typing import Any
 from uuid import UUID
 
+import openpyxl
 from fastapi import APIRouter, Depends, HTTPException, Response
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import landscape, letter
@@ -27,7 +28,9 @@ from app.models.entities import (
     DuplicateRecord,
     FindingSeverity,
     HarmonizedLandRecord,
+    ParcelMatchCandidate,
     ProcessingJob,
+    QualitySnapshot,
     RawLandRecord,
     RecordProvenance,
     RecordStatus,
@@ -369,4 +372,81 @@ def download_job_pdf(
         content=_pdf_bytes(report),
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="land-report-{job_id}.pdf"'},
+    )
+
+
+@router.get("/jobs/{job_id}/excel")
+def download_job_excel(
+    job_id: UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    job = _get_job(db, job_id, user.id)
+    report = _build_report(db, job)
+
+    wb = openpyxl.Workbook()
+    ws_summary = wb.active
+    ws_summary.title = "Summary"
+    ws_summary.append(["Metric", "Value"])
+    for key, val in (
+        ("Job ID", str(report.job_id)),
+        ("Source Name", report.source_name),
+        ("Status", report.status),
+        ("Raw Records", report.total_records),
+        ("Harmonized Records", report.harmonized_records),
+        ("Valid Records", report.valid_records),
+        ("Review Records", report.review_records),
+        ("Conflict Records", report.conflict_records),
+        ("Invalid Records", report.invalid_records),
+        ("Duplicate Pairs", report.duplicate_pairs),
+        ("Quality Score", report.quality_score),
+    ):
+        ws_summary.append([key, val])
+
+    ws_records = wb.create_sheet("Harmonized Records")
+    ws_records.append(["Record ID", "Plot ID", "Owner Name", "Area (Acres)", "Land Use", "Recorded At", "Source CRS", "Status", "Quality Score"])
+    records = db.scalars(select(HarmonizedLandRecord).where(HarmonizedLandRecord.job_id == job.id).order_by(HarmonizedLandRecord.plot_id.asc().nullslast())).all()
+    for rec in records:
+        ws_records.append([
+            str(rec.id),
+            _csv_safe(rec.plot_id),
+            _csv_safe(rec.owner_name),
+            float(rec.area_acres) if rec.area_acres is not None else None,
+            _csv_safe(rec.land_use),
+            rec.recorded_at.isoformat() if rec.recorded_at else "",
+            _csv_safe(rec.source_crs),
+            rec.status.value,
+            float(rec.quality_score) if rec.quality_score is not None else None,
+        ])
+
+    ws_matches = wb.create_sheet("Match Candidates")
+    ws_matches.append(["Candidate ID", "Record A", "Record B", "Confidence", "Classification", "Review Status", "Notes"])
+    candidates = db.scalars(select(ParcelMatchCandidate).where(ParcelMatchCandidate.job_id == job.id).order_by(ParcelMatchCandidate.confidence_score.desc())).all()
+    for c in candidates:
+        ws_matches.append([
+            str(c.id), str(c.record_a_id), str(c.record_b_id),
+            float(c.confidence_score), c.match_classification, c.review_status, _csv_safe(c.review_notes),
+        ])
+
+    ws_quality = wb.create_sheet("Quality Metrics")
+    ws_quality.append(["Phase", "Schema Completeness", "Attribute Consistency", "Duplicate Rate", "Geometry Validity", "Area Consistency", "CRS Validity", "Overall Score"])
+    snapshots = db.scalars(select(QualitySnapshot).where(QualitySnapshot.job_id == job.id)).all()
+    for s in snapshots:
+        ws_quality.append([
+            s.phase, float(s.schema_completeness), float(s.attribute_consistency),
+            float(s.duplicate_rate), float(s.geometry_validity), float(s.area_consistency),
+            float(s.crs_validity), float(s.overall_score),
+        ])
+
+    ws_findings = wb.create_sheet("Findings")
+    ws_findings.append(["Severity", "Code", "Record ID", "Message", "Suggested Action"])
+    for f in report.findings:
+        ws_findings.append([f.severity, f.code, str(f.record_id or ""), _csv_safe(f.message), _csv_safe(f.suggested_action)])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="land-report-{job_id}.xlsx"'},
     )

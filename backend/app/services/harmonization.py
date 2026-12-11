@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
@@ -21,6 +22,7 @@ from app.models.entities import (
     DuplicateRecord,
     HarmonizedLandRecord,
     JobStatus,
+    ParcelMatchCandidate,
     ProcessingJob,
     RawLandRecord,
     RecordProvenance,
@@ -30,6 +32,9 @@ from app.models.entities import (
     ValidationResult,
     FindingSeverity,
 )
+from app.services.area_units import load_rules_from_db, normalize_area_to_acre, seed_default_area_rules
+from app.services.matching import MatchingConfig, ParcelInput, match_parcels
+from app.services.quality_scoring import persist_quality_snapshots
 
 AREA_FACTORS = {
     "acre": Decimal("1"), "acres": Decimal("1"), "ac": Decimal("1"),
@@ -38,9 +43,16 @@ AREA_FACTORS = {
     "sqft": Decimal("0.0000229568411386593"), "squarefeet": Decimal("0.0000229568411386593"),
 }
 ALIASES = {
-    "plot_id": {"plotid", "plotnumber", "khasrano", "khasranumber", "parcelid", "parcelref", "surveyid"},
-    "owner_name": {"ownername", "landholder", "recordedholder", "owner", "proprietorname"},
-    "area_acres": {"areaacres", "areainacres", "sizeacres", "areaha", "areahectares", "sizehectares", "areasqm", "areasqmeters", "area", "size", "landarea"},
+    "plot_id": {"plotid", "plotnumber", "khasrano", "khasranumber", "parcelid", "parcelref", "surveyid", "plotrefcode"},
+    "owner_name": {"ownername", "landholder", "recordedholder", "owner", "proprietorname", "holdertxt"},
+    "area_acres": {"areaacres", "areainacres", "sizeacres", "areaha", "areahectares", "sizehectares", "areasqm", "areasqmeters", "areasqft", "sizesqft", "area", "size", "landarea", "parcelsize"},
+    "land_use": {"landuse", "landusetype", "zoningclass", "classification", "usagetype"},
+    "source_ref": {"sourceref", "revenueref", "surveyref", "planningref", "legacyref", "externalref"},
+    "state_code": {"state", "statecode", "statename"},
+    "district_code": {"district", "districtcode", "districtname"},
+    "tehsil": {"tehsil", "taluka", "subdistrict", "block"},
+    "village": {"village", "villagename", "gram", "mauza"},
+    "area_unit": {"areaunit", "unit", "measurementunit"},
     "recorded_at": {"recorddate", "recordedat", "surveyedon", "surveydate", "registrationdate"},
     "geometry": {"geometry", "geom", "shape", "boundary"},
     "latitude": {"latitude", "lat"}, "longitude": {"longitude", "lon", "long", "lng"},
@@ -140,22 +152,31 @@ def _record_date(value: Any) -> tuple[date | None, str | None]:
 
 def _geometry(row: dict[str, Any], mapped: dict[str, str], source_crs: str | None):
     values = {canonical: row.get(source) for source, canonical in mapped.items()}
+    row_crs = row.get("declared_crs") or source_crs
     raw_geometry = values.get("geometry")
+    if isinstance(raw_geometry, str) and raw_geometry.strip().startswith("{"):
+        try:
+            raw_geometry = json.loads(raw_geometry)
+        except json.JSONDecodeError:
+            return None, row_crs, "Geometry JSON could not be parsed"
     if isinstance(raw_geometry, dict):
-        geom = shape(raw_geometry)
+        try:
+            geom = shape(raw_geometry)
+        except Exception:
+            return None, row_crs, "Geometry GeoJSON could not be interpreted"
     elif values.get("latitude") is not None and values.get("longitude") is not None:
         geom = shape({"type": "Point", "coordinates": [float(values["longitude"]), float(values["latitude"])]})
-        source_crs = source_crs or "EPSG:4326"
+        row_crs = row_crs or "EPSG:4326"
     elif values.get("easting") is not None and values.get("northing") is not None:
-        if not source_crs:
+        if not row_crs:
             return None, None, "Projected coordinates have no declared CRS"
         geom = shape({"type": "Point", "coordinates": [float(values["easting"]), float(values["northing"])]})
     else:
-        return None, source_crs, "Geometry is missing"
+        return None, row_crs, "Geometry is missing"
     try:
         if not geom.is_valid or geom.is_empty:
-            return None, source_crs, "Geometry is empty or invalid"
-        crs = CRS.from_user_input(source_crs or "EPSG:4326")
+            return None, row_crs, "Geometry is empty or invalid"
+        crs = CRS.from_user_input(row_crs or "EPSG:4326")
         if not crs.equals(CRS.from_epsg(4326)):
             geom = transform_geometry(
                 geom,
@@ -169,7 +190,7 @@ def _geometry(row: dict[str, Any], mapped: dict[str, str], source_crs: str | Non
             return None, str(crs), "Coordinates are outside EPSG:4326 bounds"
         return geom, str(crs), None
     except (ValueError, TypeError, CRSError):
-        return None, source_crs, "Geometry or CRS could not be interpreted"
+        return None, row_crs, "Geometry or CRS could not be interpreted"
 
 
 def harmonize_job(db: Session, *, job_id: UUID, workspace_id: UUID, user_id: UUID) -> dict[str, Any]:
@@ -182,7 +203,10 @@ def harmonize_job(db: Session, *, job_id: UUID, workspace_id: UUID, user_id: UUI
         raise ValueError(f"Job cannot be harmonized from status '{job.status.value}'")
     job.status = JobStatus.HARMONIZING
     files = db.scalars(select(UploadedFile).where(UploadedFile.job_id == job_id).order_by(UploadedFile.created_at)).all()
+    seed_default_area_rules(db)
+    area_rules = load_rules_from_db(db)
     outputs: list[HarmonizedLandRecord] = []
+    parcel_inputs: list[ParcelInput] = []
     findings = 0
     for uploaded in files:
         rows = db.scalars(select(RawLandRecord).where(RawLandRecord.uploaded_file_id == uploaded.id).order_by(RawLandRecord.row_number)).all()
@@ -232,14 +256,32 @@ def harmonize_job(db: Session, *, job_id: UUID, workspace_id: UUID, user_id: UUI
             if geometry_issue:
                 issues.append(("geometry_invalid_or_missing", geometry_issue, FindingSeverity.WARNING))
             area_column = next((source for source, target in mapped.items() if target == "area_acres"), "")
-            area, area_issue = _area(values.get("area_acres"), area_column, declared_unit)
-            if area_issue:
-                issues.append(("area_invalid_or_unknown_unit", area_issue, FindingSeverity.WARNING))
+            raw_area_val = values.get("area_acres")
+            raw_unit_val = str(values.get("area_unit")).strip() if values.get("area_unit") else (area_column or declared_unit)
+            state_code = str(values.get("state_code")).strip() if values.get("state_code") else data.get("state_code")
+            district_code = str(values.get("district_code")).strip() if values.get("district_code") else data.get("district_code")
+            tehsil = str(values.get("tehsil")).strip() if values.get("tehsil") else data.get("tehsil")
+            village = str(values.get("village")).strip() if values.get("village") else data.get("village")
+
             record_date, date_issue = _record_date(values.get("recorded_at"))
             if date_issue:
                 issues.append(("date_review_required", date_issue, FindingSeverity.INFO))
+
+            area_res = normalize_area_to_acre(
+                raw_area_val,
+                raw_unit_val,
+                state_code=state_code,
+                district_code=district_code,
+                as_of_date=record_date,
+                rules=area_rules,
+            )
+            area = area_res.normalized_acres
+            if area_res.reason:
+                issues.append(("area_invalid_or_unknown_unit", area_res.reason, FindingSeverity.WARNING))
             plot_id = str(values.get("plot_id")).strip() if values.get("plot_id") is not None else None
             owner = str(values.get("owner_name")).strip() if values.get("owner_name") is not None else None
+            land_use = str(values.get("land_use")).strip() if values.get("land_use") is not None else None
+            source_ref = str(values.get("source_ref")).strip() if values.get("source_ref") is not None else raw.source_key
             if not plot_id:
                 issues.append(("plot_id_missing", "Land-record identifier is missing", FindingSeverity.CRITICAL))
             if not owner:
@@ -248,14 +290,62 @@ def harmonize_job(db: Session, *, job_id: UUID, workspace_id: UUID, user_id: UUI
                 issues.append(("schema_mapping_ambiguous", "Multiple source columns map to the same canonical field", FindingSeverity.WARNING))
             quality = max(0, 100 - 25 * sum(severity == FindingSeverity.CRITICAL for _, _, severity in issues) - 12 * sum(severity == FindingSeverity.WARNING for _, _, severity in issues) - 5 * sum(severity == FindingSeverity.INFO for _, _, severity in issues))
             status = RecordStatus.NEEDS_REVIEW if issues or ambiguous else RecordStatus.VALID
-            record = HarmonizedLandRecord(workspace_id=workspace_id, job_id=job_id, plot_id=plot_id, owner_name=owner or None, area_acres=area, recorded_at=record_date, geometry=from_shape(geom, srid=4326) if geom else None, source_crs=used_crs, normalized_attributes={"source_values": data, "mapping": mapped}, status=status, quality_score=quality)
+            record = HarmonizedLandRecord(
+                workspace_id=workspace_id,
+                job_id=job_id,
+                plot_id=plot_id,
+                owner_name=owner or None,
+                area_acres=area,
+                original_area_value=area_res.original_value,
+                original_area_unit=area_res.original_unit,
+                conversion_rule_id=area_res.conversion_rule_id,
+                conversion_metadata={
+                    "canonical_unit_id": area_res.canonical_unit_id,
+                    "region": area_res.region,
+                    "rule_version": area_res.rule_version,
+                    "source_authority": area_res.source_authority,
+                    "source_document": area_res.source_document,
+                    "verification_status": area_res.verification_status,
+                    "precedence_level": area_res.precedence_level,
+                    "reverse_value": str(area_res.reverse_value) if area_res.reverse_value is not None else None,
+                    "reverse_accurate": area_res.reverse_accurate,
+                },
+                state_code=area_res.state_code,
+                district_code=area_res.district_code,
+                tehsil=tehsil or None,
+                village=village or None,
+                land_use=land_use or None,
+                recorded_at=record_date,
+                geometry=from_shape(geom, srid=4326) if geom else None,
+                source_crs=used_crs,
+                normalized_attributes={"source_values": data, "mapping": mapped, "source_ref": source_ref, "source_file": uploaded.original_filename},
+                status=status,
+                quality_score=quality,
+            )
             db.add(record)
             db.flush()
-            db.add(RecordProvenance(harmonized_record_id=record.id, raw_record_id=raw.id, schema_mapping_id=mappings.get("plot_id"), transformation_history=[{"operation": "deterministic_schema_mapping", "mapping": mapped}, {"operation": "area_to_acres", "declared_unit": declared_unit}, {"operation": "geometry_to_epsg4326", "source_crs": used_crs}]))
+            db.add(RecordProvenance(harmonized_record_id=record.id, raw_record_id=raw.id, schema_mapping_id=mappings.get("plot_id"), transformation_history=[{"operation": "deterministic_schema_mapping", "mapping": mapped, "timestamp": datetime.now(UTC).isoformat()}, {"operation": "area_to_acres", "original_unit": area_res.original_unit, "rule_id": area_res.conversion_rule_id, "source_authority": area_res.source_authority, "timestamp": datetime.now(UTC).isoformat()}, {"operation": "geometry_to_epsg4326", "source_crs": used_crs, "timestamp": datetime.now(UTC).isoformat()}]))
             for code, message, severity in issues:
                 db.add(ValidationResult(job_id=job_id, harmonized_record_id=record.id, raw_record_id=raw.id, code=code, message=message, severity=severity, suggested_action="Review the original source value; no critical value was overwritten", evidence={"source_row": raw.row_number}))
                 findings += 1
             outputs.append(record)
+            parcel_inputs.append(
+                ParcelInput(
+                    id=record.id,
+                    plot_id=record.plot_id,
+                    owner_name=record.owner_name,
+                    area_acres=float(record.area_acres) if record.area_acres is not None else None,
+                    land_use=record.land_use,
+                    source_ref=source_ref,
+                    source_file_id=uploaded.id,
+                    geometry=geom,
+                    village=record.village,
+                    tehsil=record.tehsil,
+                    district=record.district_code,
+                    source_file=uploaded.original_filename,
+                    row_number=raw.row_number,
+                )
+            )
 
     duplicates = 0
     by_plot: dict[str, list[HarmonizedLandRecord]] = {}
@@ -274,11 +364,49 @@ def harmonize_job(db: Session, *, job_id: UUID, workspace_id: UUID, user_id: UUI
                         db.add(ValidationResult(job_id=job_id, harmonized_record_id=record.id, code="duplicate_plot_conflict", severity=FindingSeverity.CRITICAL, message="Records share a plot identifier but disagree on owner or area", suggested_action="Review source documents; do not auto-select a value", evidence={"plot_id": first.plot_id}))
                         findings += 1
                 duplicates += 1
+    # Run deterministic multi-signal matching engine
+    match_summary = match_parcels(parcel_inputs, MatchingConfig())
+    records_by_id = {rec.id: rec for rec in outputs}
+    for cand in match_summary.candidates:
+        db.add(
+            ParcelMatchCandidate(
+                workspace_id=workspace_id,
+                job_id=job_id,
+                record_a_id=cand.record_a_id,
+                record_b_id=cand.record_b_id,
+                confidence_score=Decimal(str(cand.confidence_score)),
+                match_classification=cand.classification,
+                signals=cand.signals,
+                field_differences=cand.field_differences,
+                conflict_reasons=cand.conflict_reasons,
+                recommended_action=cand.recommended_action,
+                review_status="pending",
+            )
+        )
+        if cand.classification == "conflict_match":
+            rec_a = records_by_id.get(cand.record_a_id)
+            rec_b = records_by_id.get(cand.record_b_id)
+            if rec_a:
+                rec_a.status = RecordStatus.CONFLICT
+            if rec_b:
+                rec_b.status = RecordStatus.CONFLICT
+
     valid_count = sum(record.status == RecordStatus.VALID for record in outputs)
     score = round(sum(float(record.quality_score or 0) for record in outputs) / len(outputs), 2) if outputs else 0.0
     job.status = JobStatus.COMPLETED_WITH_ERRORS if findings else JobStatus.COMPLETED
     job.finished_at = datetime.now(UTC)
-    job.summary = {**(job.summary or {}), "harmonized_records": len(outputs), "valid_records": valid_count, "review_records": len(outputs) - valid_count, "duplicate_pairs": duplicates, "validation_findings": findings, "quality_score": score}
+    job.summary = {
+        **(job.summary or {}),
+        "harmonized_records": len(outputs),
+        "valid_records": valid_count,
+        "review_records": len(outputs) - valid_count,
+        "duplicate_pairs": duplicates,
+        "match_candidates": len(match_summary.candidates),
+        "unmatched_records": len(match_summary.unmatched_record_ids),
+        "validation_findings": findings,
+        "quality_score": score,
+    }
+    persist_quality_snapshots(db, job_id=job_id)
     db.add(AuditLog(workspace_id=workspace_id, actor_id=user_id, action="dataset.harmonized", object_type="processing_job", object_id=job_id, details=job.summary))
     db.commit()
     return {"job_id": str(job_id), **job.summary}

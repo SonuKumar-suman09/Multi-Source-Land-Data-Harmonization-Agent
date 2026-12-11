@@ -14,9 +14,14 @@ class ParcelMapProperties(BaseModel):
     plot_id: str | None
     owner_name: str | None
     area_acres: float | None
+    land_use: str | None = None
+    source_crs: str | None = None
+    source_file: str | None = None
     recorded_at: str | None
     status: RecordStatus
     quality_score: float | None
+    geometry_valid: bool = True
+    has_overlap: bool = False
 
 
 class ParcelMapFeature(BaseModel):

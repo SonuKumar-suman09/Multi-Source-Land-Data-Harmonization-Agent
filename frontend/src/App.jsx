@@ -1,14 +1,17 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import {
   ArrowDownToLine, ArrowRight, BookOpen, Check, ChevronDown, CircleHelp, Eye, EyeOff, FileText,
-  Database, Files, FolderUp, Globe2, KeyRound, LandPlot, LoaderCircle,
-  LogOut, Map as MapIcon, MapPinned, Menu, Plus, ShieldCheck, Sparkles, Upload,
-  X, TriangleAlert, UserRound,
+  Database, Files, FolderUp, GitCompare, Globe2, KeyRound, LandPlot, LoaderCircle,
+  LogOut, Map as MapIcon, MapPinned, Menu, Plus, ShieldCheck, SlidersHorizontal, Sparkles, Upload,
+  Wand2, X, TriangleAlert, UserRound,
 } from "lucide-react";
 import { Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { apiRequest, clearSession, getToken, saveSession, uploadFiles } from "./services/api.js";
 
 const DashboardCharts = lazy(() => import("./components/DashboardCharts.jsx"));
+const GeneratorPage = lazy(() => import("./pages/GeneratorPage.jsx"));
+const ReconciliationPage = lazy(() => import("./pages/ReconciliationPage.jsx"));
+const SimulatorPage = lazy(() => import("./pages/SimulatorPage.jsx"));
 const MapPage = lazy(() => import("./pages/MapPage.jsx"));
 const ReportsPage = lazy(() => import("./pages/ReportsPage.jsx"));
 const KnowledgePage = lazy(() => import("./pages/KnowledgePage.jsx"));
@@ -18,12 +21,15 @@ const AccountPage = lazy(() => import("./pages/AccountPage.jsx"));
 
 const sections = [
   { to: "/", label: "Overview", icon: LandPlot, end: true },
+  { to: "/generator", label: "Dataset generator", icon: Wand2 },
   { to: "/upload", label: "Upload datasets", icon: FolderUp },
+  { to: "/reconciliation", label: "Reconciliation", icon: GitCompare },
   { to: "/map", label: "Parcel map", icon: MapIcon },
+  { to: "/quality", label: "Data quality", icon: ShieldCheck },
+  { to: "/simulator", label: "What-if simulator", icon: SlidersHorizontal },
   { to: "/reports", label: "Reports & audit", icon: FileText },
   { to: "/knowledge", label: "Knowledge base", icon: BookOpen },
   { to: "/agents", label: "Agent activity", icon: Sparkles },
-  { to: "/quality", label: "Data quality", icon: ShieldCheck },
 ];
 
 export default function App() {
@@ -53,12 +59,15 @@ export default function App() {
         finally { clearSession(); setAuth({ user: null, loading: false }); }
       }} />}>
         <Route index element={<DashboardPage user={auth.user} />} />
+        <Route path="generator" element={<Suspense fallback={<LoadingScreen label="Loading dataset generator" compact />}><GeneratorPage /></Suspense>} />
         <Route path="upload" element={<UploadPage />} />
+        <Route path="reconciliation" element={<Suspense fallback={<LoadingScreen label="Loading reconciliation" compact />}><ReconciliationPage /></Suspense>} />
         <Route path="map" element={<Suspense fallback={<LoadingScreen label="Loading parcel map" compact />}><MapPage /></Suspense>} />
+        <Route path="quality" element={<Suspense fallback={<LoadingScreen label="Loading quality review" compact />}><QualityPage /></Suspense>} />
+        <Route path="simulator" element={<Suspense fallback={<LoadingScreen label="Loading simulator" compact />}><SimulatorPage /></Suspense>} />
         <Route path="reports" element={<Suspense fallback={<LoadingScreen label="Loading reports" compact />}><ReportsPage /></Suspense>} />
         <Route path="knowledge" element={<Suspense fallback={<LoadingScreen label="Loading knowledge base" compact />}><KnowledgePage /></Suspense>} />
         <Route path="agents" element={<Suspense fallback={<LoadingScreen label="Loading agent activity" compact />}><AgentsPage /></Suspense>} />
-        <Route path="quality" element={<Suspense fallback={<LoadingScreen label="Loading quality review" compact />}><QualityPage /></Suspense>} />
         <Route path="account" element={<Suspense fallback={<LoadingScreen label="Loading account center" compact />}><AccountPage user={auth.user} onUserUpdated={(user) => { saveSession(getToken(), user); setAuth((current) => ({ ...current, user })); }} /></Suspense>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
@@ -136,7 +145,18 @@ function ProtectedLayout({ user, onLogout }) {
   const [mobileNav, setMobileNav] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
-  const pageTitle = ({ "/upload": "Upload datasets", "/map": "Parcel map", "/reports": "Reports & audit", "/knowledge": "Knowledge base", "/agents": "Agent activity", "/quality": "Data quality", "/account": "Account center" })[location.pathname] || "Overview";
+  const pageTitle = ({
+    "/generator": "Dataset generator",
+    "/upload": "Upload datasets",
+    "/reconciliation": "Reconciliation",
+    "/map": "Parcel map",
+    "/quality": "Data quality",
+    "/simulator": "What-if simulator",
+    "/reports": "Reports & audit",
+    "/knowledge": "Knowledge base",
+    "/agents": "Agent activity",
+    "/account": "Account center",
+  })[location.pathname] || "Overview";
   return (
     <div className="app-shell">
       <aside className={`sidebar ${mobileNav ? "sidebar-open" : ""}`}>

@@ -14,6 +14,9 @@ export default function KnowledgePage() {
   const [title, setTitle] = useState("");
   const [ruleKey, setRuleKey] = useState("");
   const [version, setVersion] = useState("1");
+  const [jurisdiction, setJurisdiction] = useState("");
+  const [issuingAuthority, setIssuingAuthority] = useState("");
+  const [effectiveTo, setEffectiveTo] = useState("");
   const [uploading, setUploading] = useState(false);
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
@@ -57,6 +60,9 @@ export default function KnowledgePage() {
     formData.append("title", title.trim());
     formData.append("rule_key", ruleKey.trim());
     formData.append("version", version.trim() || "1");
+    if (jurisdiction.trim()) formData.append("jurisdiction", jurisdiction.trim());
+    if (issuingAuthority.trim()) formData.append("issuing_authority", issuingAuthority.trim());
+    if (effectiveTo) formData.append("effective_to", effectiveTo);
     setUploading(true);
     setNotice(null);
     try {
@@ -109,6 +115,11 @@ export default function KnowledgePage() {
               <label>Rule key<input value={ruleKey} onChange={(event) => setRuleKey(event.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, "-"))} maxLength={160} pattern="[a-z0-9][a-z0-9._-]{0,159}" required placeholder="parcel-id-policy" /></label>
               <label>Version<input value={version} onChange={(event) => setVersion(event.target.value)} maxLength={80} required placeholder="1" /></label>
             </div>
+            <div className="knowledge-form-row">
+              <label>Jurisdiction (optional)<input value={jurisdiction} onChange={(event) => setJurisdiction(event.target.value)} maxLength={200} placeholder="e.g. Punjab / UP / National" /></label>
+              <label>Issuing authority (optional)<input value={issuingAuthority} onChange={(event) => setIssuingAuthority(event.target.value)} maxLength={255} placeholder="e.g. Revenue Dept" /></label>
+            </div>
+            <label>Effective until (optional)<input type="date" value={effectiveTo} onChange={(event) => setEffectiveTo(event.target.value)} /></label>
             <label className="knowledge-file-input">Choose document<input type="file" accept={ACCEPTED_TYPES} onChange={(event) => chooseFile(event.target.files?.[0])} /><span><FileText size={16} />{file ? `${file.name} · ${formatBytes(file.size)}` : "Markdown, TXT, or JSON · max 1 MB"}</span></label>
             <button className="button button-primary" type="submit" disabled={uploading || !file}>{uploading ? <LoaderCircle className="spin" size={15} /> : <Upload size={15} />}{uploading ? "Indexing…" : "Index document"}</button>
           </form>
@@ -126,14 +137,14 @@ export default function KnowledgePage() {
           </form>
           {searchResult ? <div className="knowledge-results">
             <div className="knowledge-result-meta">{searchResult.results.length} result{searchResult.results.length === 1 ? "" : "s"} · {searchResult.provider} embeddings</div>
-            {searchResult.results.length ? searchResult.results.map((result) => <article className="knowledge-result" key={result.id}><div><b>{result.title}</b><span>{result.document_rule_key} · v{result.version} · {Math.round(result.similarity * 100)}% similarity</span></div><p>{result.content}</p><small>{result.source_reference || result.rule_key}</small></article>) : <div className="subtle-empty">No indexed rules matched. Add a document or try a different phrase.</div>}
+            {searchResult.results.length ? searchResult.results.map((result) => <article className="knowledge-result" key={result.id}><div><b>{result.title}</b><span>{result.document_rule_key} · v{result.version} · {Math.round(result.similarity * 100)}% similarity</span></div><p>{result.content}</p><small>{result.source_reference || result.rule_key}{result.section_citation ? ` · ${result.section_citation}` : ""}{result.jurisdiction ? ` · ${result.jurisdiction}` : ""}{result.issuing_authority ? ` · ${result.issuing_authority}` : ""}</small>{result.is_stale && <div className="inline-notice notice-warning" style={{ marginTop: 6, fontSize: 11 }}><TriangleAlert size={13} /> {result.stale_warning}</div>}</article>) : <div className="subtle-empty">No indexed rules matched. Add a document or try a different phrase.</div>}
           </div> : <div className="knowledge-search-empty"><BookOpen size={21} /><span>Search results will include the matching text and source reference.</span></div>}
         </section>
       </div>
 
       <section className="panel knowledge-documents">
         <div className="report-panel-heading"><div><span className="panel-kicker">WORKSPACE INDEX</span><h2>Indexed documents</h2></div><span>{loading ? "Loading…" : `${documents.length} document${documents.length === 1 ? "" : "s"}`}</span></div>
-        {loading ? <div className="report-empty"><LoaderCircle className="spin" size={18} />Loading indexed documents…</div> : documents.length ? <div className="knowledge-document-list">{documents.map((document) => <article className="knowledge-document" key={document.document_id}><span className="knowledge-document-icon"><FileText size={16} /></span><div><b>{document.title}</b><small>{document.filename} · {document.rule_key} · v{document.version}</small></div><span className="knowledge-chunks">{document.chunks} chunks</span><span className="knowledge-provider">{document.embedding_provider}</span></article>)}</div> : <div className="subtle-empty knowledge-empty">No documents indexed yet. Add a synthetic or project-authored rule document above.</div>}
+        {loading ? <div className="report-empty"><LoaderCircle className="spin" size={18} />Loading indexed documents…</div> : documents.length ? <div className="knowledge-document-list">{documents.map((document) => <article className="knowledge-document" key={document.document_id}><span className="knowledge-document-icon"><FileText size={16} /></span><div><b>{document.title}</b><small>{document.filename} · {document.rule_key} · v{document.version}{document.jurisdiction ? ` · ${document.jurisdiction}` : ""}{document.is_stale ? ` · STALE (${document.stale_warning})` : ""}</small></div><span className="knowledge-chunks">{document.chunks} chunks</span><span className="knowledge-provider">{document.embedding_provider}</span></article>)}</div> : <div className="subtle-empty knowledge-empty">No documents indexed yet. Add a synthetic or project-authored rule document above.</div>}
       </section>
     </>
   );

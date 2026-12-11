@@ -30,6 +30,7 @@ from app.models.entities import (
     UploadedFile,
     WorkflowState,
 )
+from app.services.conflict_resolution import analyze_job_conflicts
 from app.services.harmonization import harmonize_job
 from app.services.quality_assurance import run_quality_assurance
 
@@ -49,6 +50,7 @@ class LandWorkflowState(TypedDict, total=False):
     ingestion: dict[str, Any]
     harmonization: dict[str, Any]
     quality: dict[str, Any]
+    conflict_resolution: dict[str, Any]
     events: list[dict[str, Any]]
     error: str | None
 
@@ -157,6 +159,23 @@ def _quality_node(state: LandWorkflowState) -> dict[str, Any]:
     return {key: updated[key] for key in ("stage", "quality", "events")}
 
 
+def _conflict_resolution_node(state: LandWorkflowState) -> dict[str, Any]:
+    with SessionLocal() as db:
+        result = analyze_job_conflicts(
+            db,
+            job_id=UUID(state["job_id"]),
+            workspace_id=UUID(state["workspace_id"]),
+        )
+    updated = {
+        **state,
+        "stage": "conflict_analysis_completed",
+        "conflict_resolution": result,
+        "events": [*state.get("events", []), {"node": "conflict_resolution", "status": "completed"}],
+    }
+    _record_checkpoint_state(updated)
+    return {key: updated[key] for key in ("stage", "conflict_resolution", "events")}
+
+
 def _finalize_node(state: LandWorkflowState) -> dict[str, Any]:
     updated = {
         **state,
@@ -174,11 +193,13 @@ def build_land_workflow(checkpointer: PostgresSaver):
     builder.add_node("ingestion", _ingestion_node, retry_policy=retry)
     builder.add_node("harmonization", _harmonization_node, retry_policy=retry)
     builder.add_node("quality_assurance", _quality_node, retry_policy=retry)
+    builder.add_node("conflict_resolution", _conflict_resolution_node, retry_policy=retry)
     builder.add_node("finalize", _finalize_node)
     builder.add_edge(START, "ingestion")
     builder.add_edge("ingestion", "harmonization")
     builder.add_edge("harmonization", "quality_assurance")
-    builder.add_edge("quality_assurance", "finalize")
+    builder.add_edge("quality_assurance", "conflict_resolution")
+    builder.add_edge("conflict_resolution", "finalize")
     builder.add_edge("finalize", END)
     return builder.compile(checkpointer=checkpointer)
 
