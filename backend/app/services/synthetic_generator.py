@@ -162,8 +162,8 @@ def generate_synthetic_dataset(
     complexity: ComplexityLevel = "standard",
     issues: list[str] | None = None,
     seed: int | None = 42,
-    base_lat: float = 28.6139,
-    base_lon: float = 77.2090,
+    base_lat: float = 25.4182,
+    base_lon: float = 86.1272,
 ) -> GeneratedDataset:
     """Generate a configurable fictional land dataset in CSV, Excel, JSON, GeoJSON, or Shapefile."""
     if department not in DEPARTMENT_SCHEMAS:
@@ -215,7 +215,7 @@ def generate_synthetic_dataset(
     error_target = round(record_count * (error_percentage / 100.0))
     error_indices = set(rng.sample(range(record_count), k=min(record_count, error_target))) if error_target > 0 and active_issues else set()
 
-    crs_transformer = Transformer.from_crs("EPSG:4326", "EPSG:32643", always_xy=True).transform
+    crs_transformer = Transformer.from_crs("EPSG:4326", "EPSG:32645", always_xy=True).transform
     rows: list[dict[str, Any]] = []
     geometries: list[dict[str, Any]] = []
     base_date = date(2022, 1, 15)
@@ -269,7 +269,7 @@ def generate_synthetic_dataset(
             elif chosen_issue == "crs_mismatches":
                 projected = shapely_transform(crs_transformer, poly)
                 geom_dict = mapping(projected)
-                row_crs = "EPSG:32643"
+                row_crs = "EPSG:32645"
             elif chosen_issue == "area_inconsistencies":
                 area_val = round(area_val * rng.choice([1.45, 0.55, 1.75]), 4)
             elif chosen_issue == "conflicting_land_use":
@@ -294,8 +294,10 @@ def generate_synthetic_dataset(
             date_col: rec_date,
             ref_col: source_ref,
             "department": schema["label"],
+            "state_code": "BR",
+            "district_code": "Begusarai",
             "declared_crs": row_crs,
-            "synthetic_notice": "FICTIONAL_SYNTHETIC_DATA",
+            "synthetic_notice": "SYNTHETIC_DEMO_PARCELS_NOT_OFFICIAL_RECORDS",
         }
         rows.append(row)
         geometries.append(geom_dict)

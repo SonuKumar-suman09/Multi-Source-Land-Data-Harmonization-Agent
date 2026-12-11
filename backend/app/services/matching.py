@@ -31,6 +31,7 @@ class MatchingConfig:
     owner_similarity_threshold: float = 0.80
     max_centroid_distance_m: float = 500.0
     area_tolerance_pct: float = 15.0
+    min_iou_for_match: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -321,6 +322,9 @@ def match_parcels(
         same_norm_id = bool(norm_a and norm_b and norm_a == norm_b)
 
         confidence, signals, differences, conflict_reasons, recommended_action = compute_pair_signals(first, second, config)
+        iou_val = signals.get("geometric_iou")
+        if config.min_iou_for_match > 0 and iou_val is not None and iou_val < config.min_iou_for_match and not same_norm_id:
+            continue
         if confidence < config.match_threshold and not same_norm_id:
             continue
 

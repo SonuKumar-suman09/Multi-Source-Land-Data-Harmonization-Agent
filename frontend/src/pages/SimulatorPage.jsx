@@ -9,6 +9,7 @@ export default function SimulatorPage() {
   const [matchThreshold, setMatchThreshold] = useState(0.65);
   const [duplicateThreshold, setDuplicateThreshold] = useState(0.85);
   const [areaTolerancePct, setAreaTolerancePct] = useState(15);
+  const [minIou, setMinIou] = useState(0.0);
   const [maxCentroidDist, setMaxCentroidDist] = useState(500);
   const [idWeight, setIdWeight] = useState(0.35);
   const [iouWeight, setIouWeight] = useState(0.25);
@@ -41,6 +42,7 @@ export default function SimulatorPage() {
           match_threshold: Number(matchThreshold),
           duplicate_threshold: Number(duplicateThreshold),
           area_tolerance_pct: Number(areaTolerancePct),
+          min_iou_for_match: Number(minIou),
           max_centroid_distance_m: Number(maxCentroidDist),
           id_weight: Number(idWeight),
           iou_weight: Number(iouWeight),
@@ -95,6 +97,10 @@ export default function SimulatorPage() {
             <label className="field-label">
               Area discrepancy tolerance ({areaTolerancePct}%)
               <input type="range" min="1" max="50" step="1" value={areaTolerancePct} onChange={(e) => setAreaTolerancePct(e.target.value)} />
+            </label>
+            <label className="field-label">
+              Geometry overlap IoU threshold ({Number(minIou).toFixed(2)})
+              <input type="range" min="0.00" max="0.90" step="0.05" value={minIou} onChange={(e) => setMinIou(e.target.value)} />
             </label>
             <label className="field-label">
               Max centroid distance scale ({maxCentroidDist} m)

@@ -12,7 +12,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.deps import bearer_scheme, get_current_user, get_db
+from app.api.deps import bearer_scheme, get_current_user, get_db, rate_limit
 from app.core.security import create_access_token, decode_access_token, hash_password, verify_password
 from app.models.entities import AuditLog, RevokedToken, User, UserRole, Workspace, WorkspaceMembership
 from app.schemas.auth import LoginRequest, ProfileUpdateRequest, RegisterRequest, TokenResponse, UserResponse
@@ -30,7 +30,7 @@ def _issue_token(user: User) -> TokenResponse:
     )
 
 
-@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(rate_limit(max_requests=60, window_seconds=60))])
 def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> TokenResponse:
     email = str(payload.email).strip().lower()
     exists = db.scalar(select(User.id).where(User.email == email))
@@ -84,7 +84,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> TokenRe
     return _issue_token(user)
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post("/login", response_model=TokenResponse, dependencies=[Depends(rate_limit(max_requests=60, window_seconds=60))])
 def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
     email = str(payload.email).strip().lower()
     user = db.scalar(select(User).where(User.email == email))

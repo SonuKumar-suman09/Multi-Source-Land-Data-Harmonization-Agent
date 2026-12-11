@@ -23,6 +23,7 @@ class SimulationRequest(BaseModel):
     match_threshold: float = Field(default=0.65, ge=0.1, le=1.0)
     duplicate_threshold: float = Field(default=0.85, ge=0.2, le=1.0)
     area_tolerance_pct: float = Field(default=15.0, ge=0.0, le=100.0)
+    min_iou_for_match: float = Field(default=0.0, ge=0.0, le=1.0)
     max_centroid_distance_m: float = Field(default=500.0, ge=10.0, le=10000.0)
     id_weight: float = Field(default=0.35, ge=0.0, le=1.0)
     source_ref_weight: float = Field(default=0.15, ge=0.0, le=1.0)
@@ -62,6 +63,7 @@ def simulate_matching(
         duplicate_threshold=payload.duplicate_threshold,
         max_centroid_distance_m=payload.max_centroid_distance_m,
         area_tolerance_pct=payload.area_tolerance_pct,
+        min_iou_for_match=payload.min_iou_for_match,
     )
     try:
         return run_what_if_simulation(
