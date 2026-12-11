@@ -34,7 +34,7 @@ export default function MapPage() {
   const [search, setSearch] = useState("");
   const [colorMode, setColorMode] = useState("department"); // "department" | "status"
   const [displayMode, setDisplayMode] = useState("combined"); // "geographic" | "synthetic" | "combined"
-  const [fillOpacity, setFillOpacity] = useState(0.22);
+  const [fillOpacity, setFillOpacity] = useState(0.15);
   const [visibleDepts, setVisibleDepts] = useState({
     revenue: true, survey: true, planning: true, legacy: true, other: true,
   });
@@ -137,9 +137,18 @@ export default function MapPage() {
     else if (preset === "district") map.flyTo(BEGUSARAI_DISTRICT, 10, { duration: 0.6 });
     else if (preset === "reset") map.flyTo(BEGUSARAI_CITY, DEFAULT_ZOOM, { duration: 0.6 });
     else if (preset === "demo") {
+      const begusaraiFeatures = (visibleFeatures.length ? visibleFeatures : collection.features).filter((f) => {
+        const b = L.geoJSON(f).getBounds();
+        if (!b.isValid()) return false;
+        const c = b.getCenter();
+        return c.lat >= 25.0 && c.lat <= 25.8 && c.lng >= 85.7 && c.lng <= 86.6;
+      });
+      const bounds = L.geoJSON({ type: "FeatureCollection", features: begusaraiFeatures }).getBounds();
+      if (bounds.isValid()) map.flyToBounds(bounds.pad(0.15), { maxZoom: 16, duration: 0.6 });
+      else map.flyTo([25.4182, 86.1272], 15, { duration: 0.6 });
+    } else if (preset === "fitAll") {
       const bounds = L.geoJSON({ type: "FeatureCollection", features: visibleFeatures.length ? visibleFeatures : collection.features }).getBounds();
       if (bounds.isValid()) map.flyToBounds(bounds.pad(0.15), { maxZoom: 16, duration: 0.6 });
-      else map.flyTo([25.421, 86.131], 15, { duration: 0.6 });
     }
   };
 
@@ -251,7 +260,7 @@ export default function MapPage() {
                 <option value="synthetic">Synthetic Parcel Map</option>
               </select>
             </label>
-            <button className="button button-outline" style={{ minHeight: 30, padding: "0 10px", fontSize: 10 }} onClick={() => flyToPreset("demo")} title="Fit all synthetic parcels">
+            <button className="button button-outline" style={{ minHeight: 30, padding: "0 10px", fontSize: 10 }} onClick={() => flyToPreset("fitAll")} title="Fit all stored parcels">
               <Expand size={12} /> Fit All
             </button>
             {selected && (
@@ -630,6 +639,8 @@ function CompareRow({ label, a, b, diff }) {
 
 function MapController({ features, onReady, onMouseMove }) {
   const leafletMap = useMap();
+  const didAutoFitRef = useRef(false);
+
   useEffect(() => {
     onReady(leafletMap);
     const scale = L.control.scale({ imperial: false, position: "bottomleft" }).addTo(leafletMap);
@@ -642,9 +653,20 @@ function MapController({ features, onReady, onMouseMove }) {
   }, [leafletMap, onReady, onMouseMove]);
 
   useEffect(() => {
-    if (!features.length) return;
-    const bounds = L.geoJSON({ type: "FeatureCollection", features }).getBounds();
-    if (bounds.isValid()) leafletMap.fitBounds(bounds.pad(0.12), { maxZoom: 15, animate: false });
+    if (didAutoFitRef.current || !features.length) return;
+    // Only auto-fit to features that belong to the Begusarai demo region; never override Begusarai with stale external coords
+    const begusaraiFeatures = features.filter((f) => {
+      const b = L.geoJSON(f).getBounds();
+      if (!b.isValid()) return false;
+      const c = b.getCenter();
+      return c.lat >= 25.0 && c.lat <= 25.8 && c.lng >= 85.7 && c.lng <= 86.6;
+    });
+    if (!begusaraiFeatures.length) return;
+    const bounds = L.geoJSON({ type: "FeatureCollection", features: begusaraiFeatures }).getBounds();
+    if (bounds.isValid()) {
+      didAutoFitRef.current = true;
+      leafletMap.fitBounds(bounds.pad(0.15), { maxZoom: 15, animate: false });
+    }
   }, [features, leafletMap]);
   return null;
 }
@@ -653,13 +675,14 @@ function parcelStyle(props, colorMode, isSelected, fillOpacity) {
   const baseColor = colorMode === "department"
     ? (DEPT_STYLES[props.department]?.color || "#52606d")
     : (STATUS_COLORS[props.status] || "#74847c");
+  const isConflict = props.status === "conflict";
   const deptDash = colorMode === "department" ? DEPT_STYLES[props.department]?.dashArray : undefined;
   return {
-    color: isSelected ? "#111827" : (props.has_overlap ? "#c92a2a" : baseColor),
+    color: isSelected ? "#111827" : (isConflict || props.has_overlap ? "#c92a2a" : baseColor),
     fillColor: baseColor,
-    weight: isSelected ? 3.5 : (props.status === "conflict" || props.has_overlap ? 2.5 : 1.75),
-    dashArray: deptDash || (props.status === "conflict" ? "4,3" : undefined),
+    weight: isSelected ? 3.5 : (isConflict || props.has_overlap ? 2.5 : 1.75),
+    dashArray: isConflict ? "5,4" : deptDash,
     opacity: 0.95,
-    fillOpacity: isSelected ? Math.min(0.65, fillOpacity + 0.18) : fillOpacity,
+    fillOpacity: isSelected ? Math.min(0.55, fillOpacity + 0.18) : fillOpacity,
   };
 }

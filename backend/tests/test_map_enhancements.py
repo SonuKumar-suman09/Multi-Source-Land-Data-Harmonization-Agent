@@ -100,6 +100,8 @@ def test_map_overlaps_exclude_boundary_touches_and_intelligence_consistent() -> 
         # while B<->D overlaps too. Verify A<->C is NOT in overlaps!
         ov_res = client.get(f"/api/v1/map/overlaps?job_id={job_id}", headers=headers)
         assert ov_res.status_code == 200
+        # Also verify /api/v1/map/overlaps without job_id (default MapPage call)
+        assert client.get("/api/v1/map/overlaps", headers=headers).status_code == 200
         overlaps = ov_res.json()
         pair_plots = {tuple(sorted((f["properties"]["first_plot"] or "", f["properties"]["second_plot"] or ""))) for f in overlaps["features"]}
         assert ("SYN-100", "SYN-102") not in pair_plots  # shared boundary excluded!

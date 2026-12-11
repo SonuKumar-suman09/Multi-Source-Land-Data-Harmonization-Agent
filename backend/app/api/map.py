@@ -170,7 +170,8 @@ def get_parcel_overlaps(
     if not workspace_ids:
         return {"type": "FeatureCollection", "features": [], "count": 0}
 
-    sql = """
+    job_filter = "AND a.job_id = :job_id AND b.job_id = :job_id" if job_id is not None else ""
+    sql = f"""
         WITH pairs AS (
             SELECT a.id AS first_id, b.id AS second_id,
                    a.plot_id AS first_plot, b.plot_id AS second_plot,
@@ -180,7 +181,7 @@ def get_parcel_overlaps(
             FROM harmonized_land_records AS a
             JOIN harmonized_land_records AS b ON a.id < b.id
             WHERE a.workspace_id = ANY(:ws_ids) AND b.workspace_id = ANY(:ws_ids)
-              AND (:job_id IS NULL OR (a.job_id = :job_id AND b.job_id = :job_id))
+              {job_filter}
               AND a.geometry IS NOT NULL AND b.geometry IS NOT NULL
               AND a.plot_id IS DISTINCT FROM b.plot_id
               AND GeometryType(a.geometry) IN ('POLYGON', 'MULTIPOLYGON')
@@ -203,10 +204,10 @@ def get_parcel_overlaps(
           AND ST_Area(inter_geom::geography) > 1.0
         LIMIT 500
     """
-    rows = db.execute(
-        text(sql),
-        {"ws_ids": list(workspace_ids), "job_id": job_id},
-    ).mappings().all()
+    params: dict[str, Any] = {"ws_ids": list(workspace_ids)}
+    if job_id is not None:
+        params["job_id"] = job_id
+    rows = db.execute(text(sql), params).mappings().all()
 
     features = []
     for row in rows:
