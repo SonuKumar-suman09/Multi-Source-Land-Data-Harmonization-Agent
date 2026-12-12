@@ -14,19 +14,24 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "schema_mappings",
-        sa.Column("uploaded_file_id", sa.UUID(), nullable=True),
-    )
-    op.create_foreign_key(
-        "fk_schema_mappings_uploaded_file_id",
-        "schema_mappings",
-        "uploaded_files",
-        ["uploaded_file_id"],
-        ["id"],
-        ondelete="CASCADE",
-    )
-    op.create_index("ix_schema_mappings_uploaded_file_id", "schema_mappings", ["uploaded_file_id"])
+    insp = sa.inspect(op.get_bind())
+    cols = {c["name"] for c in insp.get_columns("schema_mappings")}
+    if "uploaded_file_id" not in cols:
+        op.add_column(
+            "schema_mappings",
+            sa.Column("uploaded_file_id", sa.UUID(), nullable=True),
+        )
+        op.create_foreign_key(
+            "fk_schema_mappings_uploaded_file_id",
+            "schema_mappings",
+            "uploaded_files",
+            ["uploaded_file_id"],
+            ["id"],
+            ondelete="CASCADE",
+        )
+    indexes = {idx["name"] for idx in insp.get_indexes("schema_mappings")}
+    if "ix_schema_mappings_uploaded_file_id" not in indexes:
+        op.create_index("ix_schema_mappings_uploaded_file_id", "schema_mappings", ["uploaded_file_id"])
 
 
 def downgrade() -> None:

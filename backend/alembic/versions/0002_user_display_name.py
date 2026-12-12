@@ -14,7 +14,10 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("users", sa.Column("display_name", sa.String(length=120), nullable=True))
+    insp = sa.inspect(op.get_bind())
+    cols = {c["name"] for c in insp.get_columns("users")}
+    if "display_name" not in cols:
+        op.add_column("users", sa.Column("display_name", sa.String(length=120), nullable=True))
 
 
 def downgrade() -> None:
