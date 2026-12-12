@@ -4,6 +4,14 @@
 
 > **Dataset notice:** Included sample records are synthetic and fictional. They are not government land records.
 
+## Live Deployment (Render Free Tier)
+
+- **Web Dashboard (Frontend):** [https://landsync-dashboard.onrender.com](https://landsync-dashboard.onrender.com)
+- **Backend API & Swagger Docs:** [https://multi-source-land-data-harmonization.onrender.com/docs](https://multi-source-land-data-harmonization.onrender.com/docs)
+- **Readiness Health Check:** [https://multi-source-land-data-harmonization.onrender.com/health/ready](https://multi-source-land-data-harmonization.onrender.com/health/ready)
+
+*(Note: Free-tier backend instances spin down after 15 minutes of inactivity; the first request after idle takes ~30–50 seconds to wake up.)*
+
 ## Problem and objective
 
 Land datasets often arrive in different file formats, with inconsistent column names, area units, coordinate reference systems, and record identifiers. Comparing them directly can lead to duplicate records, mismatched parcels, and difficult-to-trace corrections.
